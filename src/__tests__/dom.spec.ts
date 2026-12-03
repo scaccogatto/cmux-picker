@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import {
   PICKED_ATTR,
   HOST_ATTR,
@@ -366,9 +366,9 @@ describe('trimHtml', () => {
 })
 
 describe('styleSummary', () => {
-  // jsdom's getComputedStyle fills in UA-default values (display:block, position:static, ...)
-  // for most of the tracked properties even with no inline style; only `overflow` and `gap`
-  // stay empty absent an inline value, so those two are what exercise the non-empty filter here.
+  // jsdom's getComputedStyle fills in UA-default values (display:block, overflow:visible,
+  // gap:normal, ...) for every tracked property, so the empty-value filter is exercised by
+  // stubbing getComputedStyle instead.
   it('surfaces inline styles for the tracked properties, preserving declaration order', () => {
     const div = document.createElement('div')
     div.setAttribute('style', 'color:red;display:flex;padding:4px;gap:8px;')
@@ -388,9 +388,19 @@ describe('styleSummary', () => {
   it('omits a tracked property that has no computed value', () => {
     const div = document.createElement('div')
     document.body.appendChild(div)
-    const styles = styleSummary(div)
-    expect(styles).not.toHaveProperty('overflow')
-    expect(styles).not.toHaveProperty('gap')
+    const real = getComputedStyle(div)
+    const empty = new Set(['overflow', 'gap'])
+    const spy = vi.spyOn(globalThis, 'getComputedStyle').mockReturnValue({
+      getPropertyValue: (prop: string) => (empty.has(prop) ? '' : real.getPropertyValue(prop)),
+    } as CSSStyleDeclaration)
+    try {
+      const styles = styleSummary(div)
+      expect(styles).not.toHaveProperty('overflow')
+      expect(styles).not.toHaveProperty('gap')
+      expect(styles.display).toBe('block')
+    } finally {
+      spy.mockRestore()
+    }
 
     div.setAttribute('style', 'overflow:hidden')
     expect(styleSummary(div).overflow).toBe('hidden')
@@ -484,6 +494,7 @@ describe('describeElement', () => {
     expect(info.hint).toBeNull()
     expect(typeof info.html).toBe('string')
     expect(info.styles.display).toBe('block')
-    expect(info.styles).not.toHaveProperty('gap')
+    expect(info.styles.overflow).toBe('visible')
+    expect(info.styles.gap).toBe('normal')
   })
 })
